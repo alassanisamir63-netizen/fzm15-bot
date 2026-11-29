@@ -8,14 +8,10 @@ import websocket
 import json
 import threading
 from collections import defaultdict
-from flask import Flask
-import threading
-
-# --- KEEP-ALIVE SERVER FOR RENDER ---
 import os
 from flask import Flask
-import threading
 
+# --- KEEP-ALIVE SERVER FOR RENDER ---
 app = Flask(__name__)
 
 @app.route('/')
@@ -112,21 +108,18 @@ def analyze_symbol_tf(symbol, tf, df):
         last_time = df.index[-2].to_pydatetime().replace(tzinfo=timezone.utc)
         if not in_session(last_time):
             return
+        
         new_zone = check_flip_zone(df)
         if new_zone:
             active_zones[key] = new_zone
             print(f"[{symbol} {tf}] Zone: {new_zone['low']:.5f}-{new_zone['high']:.5f}", flush=True)
+        
         if key in active_zones:
             zone = active_zones[key]
             signal, candle = check_signal(df, zone)
             if signal:
-                entry = float(candle['Close'])
-                atr = zone['atr']
-                d = 1.5 * atr
-                tp, sl = entry - d, entry + 3 * d
-                be, limite = entry - d/2, entry - 0.2 * d
-                renfort = entry + 2 * d
-                msg = f"🔴 <b>FLIP ZONE {symbol} {tf.upper()}</b>\nSHORT @ {entry:.5f}\nTP: {tp:.5f} | SL: {sl:.5f}\nBE: {be:.5f} | Renfort: {renfort:.5f}\nLimite: {limite:.5f}"
+                now = datetime.now(timezone.utc).strftime('%H:%M')
+                msg = f"🔴 <b>SIGNAL SHORT {symbol} {tf.upper()}</b>\n🕒 {now} UTC"
                 send_telegram(msg)
                 print(f"SIGNAL {symbol} {tf}", flush=True)
                 del active_zones[key]
