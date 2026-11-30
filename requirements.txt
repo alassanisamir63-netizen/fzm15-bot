@@ -1,8 +1,6 @@
-requests
+flask
+gunicorn
+websocket-client
 pandas
 numpy
-websocket-client
-Flask==3.0.0
-websocket-client
 requests
-pandas
