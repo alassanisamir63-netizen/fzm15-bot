@@ -60,9 +60,9 @@ def calculate_atr(df, period=14):
         high_low = df['High'] - df['Low']
         high_close = np.abs(df['High'] - df['Close'].shift())
         low_close = np.abs(df['Low'] - df['Close'].shift())
-        ranges = pd.concat([high_low, high_close, low_close], axis=1)
-        true_range = np.max(ranges, axis=1)
-        atr = true_range.rolling(period).mean()
+        tr = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1)
+        # ATR Wilder comme TradingView
+        atr = tr.ewm(alpha=1/period, adjust=False).mean()
         return atr
     except:
         return pd.Series([0]*len(df))
@@ -109,10 +109,20 @@ def analyze_symbol_tf(symbol, tf, df):
         if not in_session(last_time):
             return
         
+        df_copy = df.copy()
+        df_copy['ATR'] = calculate_atr(df_copy)
+        df_copy['body'] = np.abs(df_copy['Close'] - df_copy['Open'])
+        df_copy['range'] = df_copy['High'] - df_copy['Low']
+        last = df_copy.iloc[-2]
+        prev = df_copy.iloc[-3]
+        
         new_zone = check_flip_zone(df)
         if new_zone:
             active_zones[key] = new_zone
-            print(f"[{symbol} {tf}] Zone: {new_zone['low']:.5f}-{new_zone['high']:.5f}", flush=True)
+            print(f"[{symbol} {tf}] ZONE CRÉÉE {new_zone['low']:.5f}-{new_zone['high']:.5f}", flush=True)
+        else:
+            # LOG DEBUG
+            print(f"[{symbol} {tf}] pas de zone | body={last['body']:.6f} < {0.5*last['ATR']:.6f}? {last['body']<0.5*last['ATR']} | range={last['range']:.6f} > {last['ATR']:.6f}? {last['range']>last['ATR']} | impulse={prev['body']:.6f} > {1.5*prev['ATR']:.6f}? {prev['body']>1.5*prev['ATR']}", flush=True)
         
         if key in active_zones:
             zone = active_zones[key]
@@ -121,8 +131,10 @@ def analyze_symbol_tf(symbol, tf, df):
                 now = datetime.now(timezone.utc).strftime('%H:%M')
                 msg = f"🔴 <b>SIGNAL SHORT {symbol} {tf.upper()}</b>\n🕒 {now} UTC"
                 send_telegram(msg)
-                print(f"SIGNAL {symbol} {tf}", flush=True)
+                print(f"[{symbol} {tf}] SIGNAL ENVOYÉ", flush=True)
                 del active_zones[key]
+            else:
+                print(f"[{symbol} {tf}] zone active mais pas de signal", flush=True)
     except Exception as e:
         print(f"ERR {symbol} {tf}: {e}", flush=True)
 
