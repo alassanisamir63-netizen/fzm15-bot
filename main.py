@@ -31,7 +31,7 @@ UNITES_PAR_LOT = 100000.0
 TAILLE_PIP = 0.0001
 
 # Paires USD en cotation (le calcul de lot est exact pour elles)
-DERIV_APP_ID = os.getenv("DERIV_APP_ID", "1089")  # app_id public de test, tu peux mettre le tien
+DERIV_WS_URL = os.getenv("DERIV_WS_URL", "wss://api.derivws.com/trading/v1/options/ws/public")  # public, sans auth
 SYMBOLES = {
     "EURUSD": "frxEURUSD",
     "GBPUSD": "frxGBPUSD",
@@ -58,9 +58,7 @@ def calc_atr(df, n=14):
 
 def charger(symbole_deriv, granularite, minutes):
     """Bougies récentes depuis l'API Deriv (données publiques, sans token)."""
-    ws = create_connection(
-        f"wss://ws.derivws.com/websockets/v3?app_id={DERIV_APP_ID}", timeout=20
-    )
+    ws = create_connection(DERIV_WS_URL, timeout=20)
     try:
         ws.send(json.dumps({
             "ticks_history": symbole_deriv,
