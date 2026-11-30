@@ -41,7 +41,11 @@ TIMEFRAMES = {
     "M5": (300, 5),
     "M15": (900, 15),
 }
-BOUCLE_SECONDES = 60
+BOUCLE_SECONDES = 20
+NB_BOUGIES = int(os.getenv("NB_BOUGIES", "400"))
+DELAI_APRES_CLOTURE = 4  # secondes d'attente après la clôture d'une bougie
+derniere_tranche = {}  # (symbole, tf) -> dernière bougie déjà analysée
+initialise = set()     # (symbole, tf) déjà analysés une première fois depuis le démarrage
 
 deja_envoye = set()
 
@@ -56,20 +60,16 @@ def calc_atr(df, n=14):
     return tr.ewm(alpha=1 / n, adjust=False).mean()
 
 
-def charger(symbole_deriv, granularite, minutes):
-    """Bougies récentes depuis l'API Deriv (données publiques, sans token)."""
-    ws = create_connection(DERIV_WS_URL, timeout=20)
-    try:
-        ws.send(json.dumps({
-            "ticks_history": symbole_deriv,
-            "style": "candles",
-            "granularity": granularite,
-            "count": 1000,
-            "end": "latest",
-        }))
-        rep = json.loads(ws.recv())
-    finally:
-        ws.close()
+def charger(ws, symbole_deriv, granularite, minutes):
+    """Bougies récentes depuis l'API Deriv (connexion partagée, sans token)."""
+    ws.send(json.dumps({
+        "ticks_history": symbole_deriv,
+        "style": "candles",
+        "granularity": granularite,
+        "count": NB_BOUGIES,
+        "end": "latest",
+    }))
+    rep = json.loads(ws.recv())
     if "error" in rep or not rep.get("candles"):
         print("Réponse Deriv :", rep.get("error", "pas de bougies"), flush=True)
         return None
@@ -186,24 +186,61 @@ def envoyer(message):
 
 # ---------------- Boucle principale ----------------
 def scanner():
+    # On ne télécharge que lorsqu'une nouvelle bougie vient de se fermer
+    maintenant = time.time()
+    a_faire = []
     for symbole, ticker in SYMBOLES.items():
         for tf, (granularite, minutes) in TIMEFRAMES.items():
-            try:
-                df = charger(ticker, granularite, minutes)
-                if df is None:
-                    continue
-                signaux, atr = detecter(df)
+            tranche = int((maintenant - DELAI_APRES_CLOTURE) // granularite)
+            if derniere_tranche.get((symbole, tf)) != tranche:
+                a_faire.append((symbole, ticker, tf, granularite, minutes, tranche))
+    if not a_faire:
+        return
+
+    ws = None
+    try:
+        ws = create_connection(DERIV_WS_URL, timeout=30)
+        for symbole, ticker, tf, granularite, minutes, tranche in a_faire:
+            df = None
+            for essai in range(2):  # 2 tentatives en cas de timeout
+                try:
+                    df = charger(ws, ticker, granularite, minutes)
+                    if df is not None:
+                        break
+                except Exception as e:
+                    print(f"Erreur {symbole} {tf} :", e, flush=True)
+                    raise
+                time.sleep(2)
+            if df is None:
+                continue
+            derniere_tranche[(symbole, tf)] = tranche
+            signaux, atr = detecter(df)
+            if (symbole, tf) not in initialise:
+                # Premier passage après démarrage : on mémorise les anciens signaux
+                # sans les envoyer, pour ne pas rejouer le passé.
+                initialise.add((symbole, tf))
                 for i in signaux:
-                    if i < len(df) - 2:  # uniquement les 2 dernières bougies fermées
-                        continue
-                    cle = (symbole, tf, df.index[i])
-                    if cle in deja_envoye:
-                        continue
-                    deja_envoye.add(cle)
-                    msg = construire_message(symbole, tf, df["Close"].iloc[i], atr[i], df.index[i])
-                    envoyer(msg)
-            except Exception as e:
-                print(f"Erreur {symbole} {tf} :", e, flush=True)
+                    deja_envoye.add((symbole, tf, df.index[i]))
+                time.sleep(0.5)
+                continue
+            for i in signaux:
+                if i < len(df) - 2:  # uniquement les 2 dernières bougies fermées
+                    continue
+                cle = (symbole, tf, df.index[i])
+                if cle in deja_envoye:
+                    continue
+                deja_envoye.add(cle)
+                msg = construire_message(symbole, tf, df["Close"].iloc[i], atr[i], df.index[i])
+                envoyer(msg)
+            time.sleep(0.5)
+    except Exception as e:
+        print("Erreur connexion Deriv :", e, flush=True)
+    finally:
+        if ws is not None:
+            try:
+                ws.close()
+            except Exception:
+                pass
 
 
 def boucle():
